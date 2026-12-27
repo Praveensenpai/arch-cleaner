@@ -38,9 +38,7 @@ fn get_dir_size(path: &Path) -> u64 {
 }
 
 fn get_journal_usage() -> String {
-    let output = Command::new("journalctl")
-        .arg("--disk-usage")
-        .output();
+    let output = Command::new("journalctl").arg("--disk-usage").output();
 
     if let Ok(out) = output {
         let text = String::from_utf8_lossy(&out.stdout);
@@ -75,166 +73,251 @@ impl std::fmt::Display for CleanupTask {
     }
 }
 
-fn main() {
+fn print_cli_help() {
+    println!(
+        "{} v{} - Interactive System Cleanup Utility for Arch Linux",
+        "arch-cleaner".purple().bold(),
+        VERSION
+    );
+    println!("\nUsage: arch-cleaner [options]");
+    println!("\nOptions:");
+    println!("  version, -v, --version    Show version");
+    println!("  help, -h, --help          Show help message");
+}
+
+fn handle_early_args() -> bool {
     let args: Vec<String> = env::args().collect();
-    if args.len() > 1 {
-        let arg = args[1].to_lowercase();
-        if arg == "--version" || arg == "-v" || arg == "version" || arg == "-version" {
-            println!("arch-cleaner v{}", VERSION);
-            return;
-        }
-        if arg == "--help" || arg == "-h" || arg == "help" {
-            println!("{} v{} - Interactive System Cleanup Utility for Arch Linux", "arch-cleaner".purple().bold(), VERSION);
-            println!("\nUsage: arch-cleaner [options]");
-            println!("\nOptions:");
-            println!("  version, -v, --version    Show version");
-            println!("  help, -h, --help          Show help message");
-            return;
+    let Some(first) = args.get(1) else {
+        return false;
+    };
+    let arg = first.to_lowercase();
+    if arg == "--version" || arg == "-v" || arg == "version" || arg == "-version" {
+        println!("arch-cleaner v{VERSION}");
+        return true;
+    }
+    if arg == "--help" || arg == "-h" || arg == "help" {
+        print_cli_help();
+        return true;
+    }
+    false
+}
+
+fn clean_package_caches(yay_dir: &Path) {
+    println!(
+        "{}",
+        "Cleaning Pacman & Yay package caches..."
+            .bright_cyan()
+            .bold()
+    );
+    let status = Command::new("sudo")
+        .args(["sh", "-c", "rm -rf /var/cache/pacman/pkg/*"])
+        .status();
+    let _ = fs::remove_dir_all(yay_dir);
+    let _ = fs::create_dir_all(yay_dir);
+    if status.is_ok_and(|s| s.success()) {
+        println!(
+            "   {} {}",
+            "•".cyan(),
+            "Cleared pacman package cache (/var/cache/pacman/pkg)".bright_white()
+        );
+        println!(
+            "   {} {}",
+            "•".cyan(),
+            "Cleared yay build cache (~/.cache/yay)".bright_white()
+        );
+        println!(
+            "   {} {}\n",
+            "✔".bright_green().bold(),
+            "Package caches cleaned successfully".green()
+        );
+    }
+}
+
+fn parse_deleted_journal_line(line: &str) -> Option<String> {
+    let filename = line
+        .strip_prefix("Deleted archived journal ")?
+        .split_whitespace()
+        .next()?;
+    let name = Path::new(filename)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(filename);
+    let short_name = if name.starts_with("system@") {
+        "system.journal"
+    } else if name.starts_with("user-") {
+        "user.journal"
+    } else {
+        name
+    };
+    let size = line
+        .split('(')
+        .nth(1)
+        .and_then(|s| s.strip_suffix(")."))
+        .unwrap_or("");
+    Some(format!("{short_name} ({size})"))
+}
+
+fn parse_freed_journal_line(line: &str) -> Option<String> {
+    if !line.contains("freed") || line.contains("freed 0B") {
+        return None;
+    }
+    let rest = line.split_once("freed ")?.1;
+    let end = rest.find(" of archived")?;
+    Some(rest[..end].trim().to_string())
+}
+
+fn clean_systemd_journal() {
+    println!(
+        "{}",
+        "Rotating and vacuuming systemd journal logs..."
+            .bright_cyan()
+            .bold()
+    );
+    let _ = Command::new("sudo")
+        .args(["journalctl", "--rotate"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    let Ok(out) = Command::new("sudo")
+        .args(["journalctl", "--vacuum-time=1s"])
+        .output()
+    else {
+        println!();
+        return;
+    };
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut freed_total = String::new();
+    for line in stdout.lines().map(str::trim) {
+        if let Some(file_info) = parse_deleted_journal_line(line) {
+            println!(
+                "   {} Deleted archived log: {}",
+                "•".cyan(),
+                file_info.yellow()
+            );
+        } else if let Some(freed) = parse_freed_journal_line(line) {
+            freed_total = freed;
         }
     }
+    if freed_total.is_empty() {
+        println!(
+            "   {} {}",
+            "✔".bright_green().bold(),
+            "Journal logs are at baseline (no archived logs to purge)".dimmed()
+        );
+    } else {
+        println!(
+            "   {} {}",
+            "✔".bright_green().bold(),
+            format!("Freed {freed_total} of journal logs").bright_green()
+        );
+    }
+    println!();
+}
 
-    println!("{}", "=========================================".magenta().bold());
-    println!("{}", format!("   🌸 Interactive System Cleanup Utility v{} ✨", VERSION).cyan().bold());
-    println!("{}\n", "=========================================".magenta().bold());
+fn clean_dir_contents(label: &str, done_msg: &str, dirs: &[PathBuf]) {
+    println!("{}", label.bright_cyan().bold());
+    for dir in dirs {
+        let _ = fs::remove_dir_all(dir);
+        let _ = fs::create_dir_all(dir);
+    }
+    println!("   {} {}\n", "✔".bright_green().bold(), done_msg.green());
+}
 
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/home/paisen".to_string());
-    let home_path = PathBuf::from(&home);
-
-    let pacman_dir = Path::new("/var/cache/pacman/pkg");
-    let yay_dir = home_path.join(".cache/yay");
-    let trash_dir = home_path.join(".local/share/Trash");
-    let thumb_dir = home_path.join(".cache/thumbnails");
-
-    println!("{}", "🔍 Scanning disk usage...".yellow());
-
+fn scan_and_prompt(
+    pacman_dir: &Path,
+    yay_dir: &Path,
+    trash_dir: &Path,
+    thumb_dir: &Path,
+) -> Vec<CleanupTask> {
+    println!("{}", "Scanning disk usage...".yellow());
     let ((pacman_size, yay_size), (trash_size, (thumb_size, journal_usage))) = rayon::join(
-        || rayon::join(|| get_dir_size(pacman_dir), || get_dir_size(&yay_dir)),
-        || rayon::join(
-            || get_dir_size(&trash_dir),
-            || rayon::join(|| get_dir_size(&thumb_dir), get_journal_usage),
-        ),
+        || rayon::join(|| get_dir_size(pacman_dir), || get_dir_size(yay_dir)),
+        || {
+            rayon::join(
+                || get_dir_size(trash_dir),
+                || rayon::join(|| get_dir_size(thumb_dir), get_journal_usage),
+            )
+        },
     );
-
-    let opt1 = format!("1. Pacman & Yay Cache ({}/pacman, {}/yay)", format_bytes(pacman_size), format_bytes(yay_size));
-    let opt2 = format!("2. Systemd Journal Logs ({})", journal_usage);
+    let opt1 = format!(
+        "1. Pacman & Yay Cache ({}/pacman, {}/yay)",
+        format_bytes(pacman_size),
+        format_bytes(yay_size)
+    );
+    let opt2 = format!("2. Systemd Journal Logs ({journal_usage})");
     let opt3 = format!("3. Empty User Trash ({})", format_bytes(trash_size));
     let opt4 = format!("4. Thumbnail Cache ({})", format_bytes(thumb_size));
-
-    let options = vec![
+    let options = [
         (&opt1, CleanupTask::PacmanYayCache),
         (&opt2, CleanupTask::SystemdJournal),
         (&opt3, CleanupTask::UserTrash),
         (&opt4, CleanupTask::ThumbnailCache),
     ];
-
-    let defaults = vec![0, 1, 2];
-
-    let selected = MultiSelect::new("Select items to clean:", options.iter().map(|o| o.0).collect())
-        .with_default(&defaults)
-        .prompt();
-
-    let choices = match selected {
-        Ok(c) => c,
-        Err(_) => {
-            println!("{}", "Cleanup cancelled.".yellow());
-            return;
-        }
+    let labels: Vec<&String> = options.iter().map(|o| o.0).collect();
+    let Ok(choices) = MultiSelect::new("Select items to clean:", labels)
+        .with_default(&[0, 1, 2])
+        .prompt()
+    else {
+        println!("{}", "Cleanup cancelled.".yellow());
+        return Vec::new();
     };
+    options
+        .iter()
+        .filter(|(label, _)| choices.contains(label))
+        .map(|(_, task)| *task)
+        .collect()
+}
 
-    if choices.is_empty() {
+fn main() {
+    if handle_early_args() {
+        return;
+    }
+    println!(
+        "{}",
+        "=========================================".magenta().bold()
+    );
+    println!(
+        "{}",
+        format!("   Interactive System Cleanup Utility v{VERSION}")
+            .cyan()
+            .bold()
+    );
+    println!(
+        "{}\n",
+        "=========================================".magenta().bold()
+    );
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/home/paisen".to_string());
+    let home_path = PathBuf::from(&home);
+    let pacman_dir = Path::new("/var/cache/pacman/pkg");
+    let yay_dir = home_path.join(".cache/yay");
+    let trash_dir = home_path.join(".local/share/Trash");
+    let thumb_dir = home_path.join(".cache/thumbnails");
+    let tasks = scan_and_prompt(pacman_dir, &yay_dir, &trash_dir, &thumb_dir);
+    if tasks.is_empty() {
         println!("{}", "No items selected. Exiting.".yellow());
         return;
     }
-
-    println!("\n{}", "▶ Starting selected cleanup...".cyan().bold());
+    println!("\n{}", "Starting selected cleanup...".cyan().bold());
     println!("-----------------------------------------");
-
-    for choice in choices {
-        if choice == &opt1 {
-            println!("🧹 {}", "Cleaning Pacman & Yay package caches...".bright_cyan().bold());
-            let status = Command::new("sudo")
-                .args(["sh", "-c", "rm -rf /var/cache/pacman/pkg/*"])
-                .status();
-            let _ = fs::remove_dir_all(&yay_dir);
-            let _ = fs::create_dir_all(&yay_dir);
-            if status.map_or(false, |s| s.success()) {
-                println!("   {} {}", "•".cyan(), "Cleared pacman package cache (/var/cache/pacman/pkg)".bright_white());
-                println!("   {} {}", "•".cyan(), "Cleared yay build cache (~/.cache/yay)".bright_white());
-                println!("   {} {}\n", "✔".bright_green().bold(), "Package caches cleaned successfully".green());
-            }
-        } else if choice == &opt2 {
-            println!("📜 {}", "Rotating and vacuuming systemd journal logs...".bright_cyan().bold());
-            let _ = Command::new("sudo")
-                .args(["journalctl", "--rotate"])
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
-
-            let output = Command::new("sudo")
-                .args(["journalctl", "--vacuum-time=1s"])
-                .output();
-
-            if let Ok(out) = output {
-                let stdout = String::from_utf8_lossy(&out.stdout);
-                let mut freed_total = String::new();
-                let mut deleted_files = Vec::new();
-
-                for line in stdout.lines() {
-                    let line = line.trim();
-                    if line.starts_with("Deleted archived journal") {
-                        if let Some(filename) = line.split_whitespace().nth(3) {
-                            let name = Path::new(filename)
-                                .file_name()
-                                .and_then(|n| n.to_str())
-                                .unwrap_or(filename);
-                            let short_name = if name.starts_with("system@") {
-                                "system.journal"
-                            } else if name.starts_with("user-") {
-                                "user.journal"
-                            } else {
-                                name
-                            };
-                            let size = line.split('(').nth(1).and_then(|s| s.strip_suffix(").")).unwrap_or("");
-                            deleted_files.push(format!("{} ({})", short_name, size));
-                        }
-                    } else if line.contains("freed") && !line.contains("freed 0B") {
-                        if let Some(pos) = line.find("freed ") {
-                            let rest = &line[pos + 6..];
-                            if let Some(end) = rest.find(" of archived") {
-                                freed_total = rest[..end].trim().to_string();
-                            }
-                        }
-                    }
-                }
-
-                for file_info in deleted_files {
-                    println!("   {} Deleted archived log: {}", "•".cyan(), file_info.yellow());
-                }
-
-                if !freed_total.is_empty() {
-                    println!("   {} {}", "✔".bright_green().bold(), format!("Freed {} of journal logs", freed_total).bright_green());
-                } else {
-                    println!("   {} {}", "✔".bright_green().bold(), "Journal logs are at baseline (no archived logs to purge)".dimmed());
-                }
-            }
-            println!();
-        } else if choice == &opt3 {
-            println!("🗑️  {}", "Emptying user trash...".bright_cyan().bold());
-            let trash_files = trash_dir.join("files");
-            let trash_info = trash_dir.join("info");
-            let _ = fs::remove_dir_all(&trash_files);
-            let _ = fs::remove_dir_all(&trash_info);
-            let _ = fs::create_dir_all(&trash_files);
-            let _ = fs::create_dir_all(&trash_info);
-            println!("   {} {}\n", "✔".bright_green().bold(), "User trash emptied".green());
-        } else if choice == &opt4 {
-            println!("🖼️  {}", "Clearing thumbnail cache...".bright_cyan().bold());
-            let _ = fs::remove_dir_all(&thumb_dir);
-            let _ = fs::create_dir_all(&thumb_dir);
-            println!("   {} {}\n", "✔".bright_green().bold(), "Thumbnail cache cleared".green());
+    for task in tasks {
+        match task {
+            CleanupTask::PacmanYayCache => clean_package_caches(&yay_dir),
+            CleanupTask::SystemdJournal => clean_systemd_journal(),
+            CleanupTask::UserTrash => clean_dir_contents(
+                "Emptying user trash...",
+                "User trash emptied",
+                &[trash_dir.join("files"), trash_dir.join("info")],
+            ),
+            CleanupTask::ThumbnailCache => clean_dir_contents(
+                "Clearing thumbnail cache...",
+                "Thumbnail cache cleared",
+                std::slice::from_ref(&thumb_dir),
+            ),
         }
     }
-
     println!("-----------------------------------------");
-    println!("{}", "✔ Selected cleanup completed successfully! ✨".green().bold());
+    println!(
+        "{}",
+        "✔ Selected cleanup completed successfully!".green().bold()
+    );
 }
