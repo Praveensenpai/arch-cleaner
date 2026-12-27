@@ -1,3 +1,5 @@
+mod self_update;
+
 use colored::*;
 use inquire::MultiSelect;
 use std::env;
@@ -81,6 +83,7 @@ fn print_cli_help() {
     );
     println!("\nUsage: arch-cleaner [options]");
     println!("\nOptions:");
+    println!("  update [-y|--yes]         Check for and install updates");
     println!("  version, -v, --version    Show version");
     println!("  help, -h, --help          Show help message");
 }
@@ -97,6 +100,14 @@ fn handle_early_args() -> bool {
     }
     if arg == "--help" || arg == "-h" || arg == "help" {
         print_cli_help();
+        return true;
+    }
+    if arg == "update" {
+        let auto_yes = args.iter().skip(2).any(|a| a == "-y" || a == "--yes");
+        if let Err(err) = self_update::run_update_cli(auto_yes) {
+            eprintln!("error: {err}");
+            std::process::exit(1);
+        }
         return true;
     }
     false
@@ -272,6 +283,7 @@ fn main() {
     if handle_early_args() {
         return;
     }
+    let update_rx = self_update::spawn_background_check();
     println!(
         "{}",
         "=========================================".magenta().bold()
@@ -320,4 +332,5 @@ fn main() {
         "{}",
         "✔ Selected cleanup completed successfully!".green().bold()
     );
+    self_update::report_if_ready(update_rx);
 }
