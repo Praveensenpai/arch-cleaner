@@ -40,6 +40,7 @@ jobs:
           mkdir -p dist
           cp target/release/arch-cleaner dist/
           tar -czvf arch-cleaner-linux-x86_64.tar.gz -C dist arch-cleaner
+          sha256sum arch-cleaner-linux-x86_64.tar.gz > arch-cleaner-linux-x86_64.tar.gz.sha256
 
       - name: Upload Release Artifact to GitHub Releases
         if: startsWith(github.ref, 'refs/tags/v')
@@ -47,6 +48,8 @@ jobs:
         with:
           name: "arch-cleaner ${{ github.ref_name }}"
           generate_release_notes: true
-          files: arch-cleaner-linux-x86_64.tar.gz
+          files: |
+            arch-cleaner-linux-x86_64.tar.gz
+            arch-cleaner-linux-x86_64.tar.gz.sha256
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
