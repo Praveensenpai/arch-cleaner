@@ -1,4 +1,12 @@
-mod self_update;
+const UPDATE: koushin::UpdateConfig = koushin::UpdateConfig::new(
+    "Praveensenpai/arch-cleaner",
+    "arch-cleaner",
+    env!("CARGO_PKG_VERSION"),
+    "ARCH_CLEANER_NO_UPDATE_CHECK",
+)
+.with_preferred_asset(koushin::PreferredAsset::linux_x86_64(
+    "arch-cleaner-linux-x86_64.tar.gz",
+));
 
 use colored::*;
 use inquire::MultiSelect;
@@ -104,7 +112,7 @@ fn handle_early_args() -> bool {
     }
     if arg == "update" {
         let auto_yes = args.iter().skip(2).any(|a| a == "-y" || a == "--yes");
-        if let Err(err) = self_update::run_update_cli(auto_yes) {
+        if let Err(err) = koushin::run_update_cli(&UPDATE, auto_yes) {
             eprintln!("error: {err}");
             std::process::exit(1);
         }
@@ -283,7 +291,7 @@ fn main() {
     if handle_early_args() {
         return;
     }
-    let update_rx = self_update::spawn_background_check();
+    let update_rx = koushin::spawn_background_check(&UPDATE);
     println!(
         "{}",
         "=========================================".magenta().bold()
@@ -332,5 +340,5 @@ fn main() {
         "{}",
         "✔ Selected cleanup completed successfully!".green().bold()
     );
-    self_update::report_if_ready(update_rx);
+    koushin::report_if_ready(&UPDATE, update_rx);
 }

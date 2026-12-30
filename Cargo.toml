@@ -1,10 +1,11 @@
 [package]
 name = "arch-cleaner"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Interactive System Cleanup Utility for Arch Linux"
 
 [dependencies]
+koushin = { git = "https://github.com/Praveensenpai/koushin.git", tag = "v0.1.0" }
 colored = "3.0"
 inquire = "0.7.5"
 rayon = "1.10"
