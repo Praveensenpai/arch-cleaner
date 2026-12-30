@@ -17,6 +17,11 @@ use std::process::Command;
 use walkdir::WalkDir;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const JOURNAL_VACUUM_ARG: &str = "--vacuum-size=50M";
+
+fn journal_vacuum_args() -> [&'static str; 2] {
+    ["journalctl", JOURNAL_VACUUM_ARG]
+}
 
 fn format_bytes(bytes: u64) -> String {
     const KB: u64 = 1024;
@@ -197,10 +202,7 @@ fn clean_systemd_journal() {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status();
-    let Ok(out) = Command::new("sudo")
-        .args(["journalctl", "--vacuum-time=1s"])
-        .output()
-    else {
+    let Ok(out) = Command::new("sudo").args(journal_vacuum_args()).output() else {
         println!();
         return;
     };
@@ -341,4 +343,29 @@ fn main() {
         "✔ Selected cleanup completed successfully!".green().bold()
     );
     koushin::report_if_ready(&UPDATE, update_rx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn journal_vacuum_enforces_50m_size_cap() {
+        let args = journal_vacuum_args();
+        assert_eq!(args, ["journalctl", "--vacuum-size=50M"]);
+        assert!(!args.iter().any(|a| a.starts_with("--vacuum-time")));
+    }
+
+    #[test]
+    fn parses_archived_journal_output() {
+        let line = "Deleted archived journal /var/log/journal/abc/system@123.journal (24.0M).";
+        assert_eq!(
+            parse_deleted_journal_line(line).as_deref(),
+            Some("system.journal (24.0M)")
+        );
+        let freed = "Vacuuming done, freed 24.0M of archived journals from /var/log/journal.";
+        assert_eq!(parse_freed_journal_line(freed).as_deref(), Some("24.0M"));
+        let zero = "Vacuuming done, freed 0B of archived journals from /var/log/journal.";
+        assert_eq!(parse_freed_journal_line(zero), None);
+    }
 }

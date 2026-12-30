@@ -15,7 +15,7 @@ Entrypoint ──> CLI/Parser ──> Domain Logic ──> Infra/IO
 
 ## 3. Module & Interface Skeleton
 
-### `src/main.rs` (Role: general, Lines: 344)
+### `src/main.rs` (Role: general, Lines: 371)
 - **Responsibility**: Core general logic in src/main.rs
 - **Imports**: use colored :: * , use inquire :: MultiSelect , use std :: env , use std :: fs , use std :: path :: { Path , PathBuf } , use std :: process :: Command , use walkdir :: WalkDir 
 
